@@ -537,7 +537,9 @@ def internal(s, tc):
 def recovery(s, tc):
     if tc == 55:
         return transfer_fault(s, churn=False)
-    data = patterned((5 if tc in (48, 49, 50) else 4) * M)
+    if tc == 50:
+        return worker1_rejoin(s, damage_online=False)
+    data = patterned((5 if tc in (48, 49) else 4) * M)
     oid = s.upload(data)
     rows = s.chunks(oid)
     worker = next(
@@ -590,7 +592,7 @@ def recovery(s, tc):
             error(s.http.get(f"{OBJ}/{oid}"), 404)
         else:
             s.verify(oid, data)
-            if tc in (49, 50, 54):
+            if tc in (49, 54):
                 if tc == 49:
                     assert any(c["effective_replicas"] < 2 for c in s.chunks(oid))
                 wait(lambda: replicated(s.chunks(oid)))
@@ -601,18 +603,60 @@ def recovery(s, tc):
                         s.verify(oid, data)
     if tc == 52:
         wait(lambda: not any(cid.startswith(oid + "_") for _, cid in s.snapshot()))
-    elif tc == 50:
-        wait(
-            lambda: replicated(s.chunks(oid))
-            and all(len(c["replicas"]) == 2 for c in s.chunks(oid))
-        )
-        s.verify(oid, data)
+
+
+def worker1_rejoin(s, damage_online):
+    label = "TC-61" if damage_online else "TC-50"
+    body = patterned(5 * M)
+    # Placement is load-based. Find an actual chunk held by worker1.
+    for _ in range(4):
+        oid = s.upload(body)
+        tracked = next((c for c in s.chunks(oid) if "worker1" in holders(c)), None)
+        if tracked:
+            break
+    assert tracked, "No test chunk was placed on worker1"
+    index = tracked["index"]
+    cid = tracked["chunk_id"]
+    start = time.monotonic()
+
+    def report(message):
+        print(f"DRILL {label} | +{time.monotonic() - start:.1f}s {message}")
+
+    def current():
+        return s.chunks(oid)[index]
+
+    report(f"{cid}: initial holders {sorted(holders(tracked))}. Stopping worker1.")
+    with s.outage(["worker1"]):
+        wait(lambda: s.alive() == 3)
+        report(f"worker1 marked dead; effective holders {sorted(holders(current()))}.")
+        wait(lambda: len(holders(current()) - {"worker1"}) == 2)
+        online = holders(current())
+        report(f"Repaired placement {sorted(online)}; new holder {sorted(online - holders(tracked))}.")
+        if damage_online:
+            for worker in sorted(online):
+                evidence = s.damage(worker, cid, "flip")
+                report(f"{worker}: {evidence}")
+            s.scrub()
+            response = s.http.get(f"{OBJ}/{oid}")
+            assert response.status_code in (500, 503), response.text[:200]
+            error(response, response.status_code)
+            report(f"Both online copies damaged. Download HTTP {response.status_code}.")
+        report("Starting worker1 with its original volume.")
+        restart = time.monotonic()
+    wait(lambda: replicated(s.chunks(oid)) and all(len(c["replicas"]) == 2 for c in s.chunks(oid)))
+    final = holders(current())
+    wait(lambda: {w: digest for (w, key), digest in s.snapshot().items() if key == cid}
+         == {w: tracked["checksum"] for w in final})
+    s.verify(oid, body)
+    report(f"Final holders {sorted(final)}; removed from {sorted((online | {'worker1'}) - final)}. "
+           f"Two intact physical copies and verified download observed {time.monotonic() - restart:.1f}s after restart request.")
 
 
 def integrity(s, tc):
     data = patterned(11 * M // 2 if tc == 63 else 3 * M)
     oid = s.upload(data)
     initial = s.chunks(oid)
+    damage_started = time.monotonic()
     for index in ([3, 5] if tc == 63 else [0]):
         c = initial[index]
         targets = sorted(holders(c))
@@ -624,6 +668,7 @@ def integrity(s, tc):
         assert response.status_code in (500, 503)
         error(response, response.status_code)
         print(f"DRILL TC-{tc} | Download rejected: HTTP {response.status_code}, {response.json()['message']}")
+        worker1_rejoin(s, damage_online=True)
         return
     download = s.verify(oid, data)
     print(f"DRILL TC-{tc} | Download HTTP {download.status_code}: all {len(data):,} bytes matched the original.")
@@ -640,7 +685,7 @@ def integrity(s, tc):
         )
 
     wait(repaired)
-    print(f"DRILL TC-{tc} | Repair verified: two effective replicas per chunk, with matching SHA-256 values in worker inventories.")
+    print(f"DRILL TC-{tc} | Repair verified {time.monotonic() - damage_started:.1f}s after starting corruption: two effective replicas per chunk, with matching SHA-256 values in worker inventories.")
 
 
 def concurrency(s, tc):

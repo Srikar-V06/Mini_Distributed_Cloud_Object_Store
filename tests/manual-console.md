@@ -1,6 +1,6 @@
 # Manual console sign-off
 
-In **Test bench → Storage verification suite**, the case selector shows each ID and name. Expand **Case descriptions and results** to see the action, expected output, and verdict reported by pytest. **All 70 cases** displays the entire catalog. **Full runner output** contains the original pytest log, including assertion failures and skip reasons.
+Use the Test bench for hands-on checks. Run the numbered regression suite from PowerShell using the instructions in tests/README.md.
 
 To add a manual case, choose **My manual cases → New case**. Fill in the name, steps and expected output, then save it with **Not run**. Use the console to perform the steps. For custom file content, choose **Generate a test object → Create your own text file**, enter the filename and contents, and select **Prepare text upload**. When finished, reopen your saved case, enter the observed output, select **Passed** or **Failed**, and save again. Manual cases are stored on this browser and origin. Their verdicts are recorded by the tester and do not change the automated suite count.
 
@@ -16,4 +16,11 @@ Open [Objects](http://127.0.0.1:5173/#objects) and [Cluster](http://127.0.0.1:51
 | **6. Error reporting and scrub** (TC-30/31/33 plus scrub controls) | In **Test bench → API error checks**, run **Missing upload file**, **Invalid metadata JSON**, and **Unknown object metadata** one at a time. Then click **Run scrub**. | The error panel shows expected and actual status **400, 400, 404** respectively, `passed: true`, and a readable JSON error. A successful scrub shows per-worker results and totals. On a healthy cluster `corrupt` and `lost` are zero. The checked count depends on all stored objects. |
 | **7. Delete and verify absence** (TC-14/33) | Open the object from check 2 by its saved ID. Click **Delete object** and confirm. Refresh **Objects** and search for the same ID. Delete any other objects created for this walkthrough when finished. | **Deleted … · HTTP 204.** Its row disappears. Lookup reports **HTTP 404** and **object not found**. Other objects remain accessible. |
 
-For a live recovery demonstration, keep the Cluster tab alongside the object details. On a disposable cluster, stop one worker holding a test replica from PowerShell, wait for **Dead**, click **Download & verify**, and use **Refresh placement** to watch the surviving copies. Start that worker again and wait for **Alive**. The automatic suite performs the underlying outage and repair checks.
+## Manual replica recovery
+
+1. Prepare a 5.5 MiB sample in Test bench. Keep the generated manual_drill metadata, upload, and record its ID.
+2. In Chunk placement, identify a chunk on worker1 and its other holder. Open Manual worker controls and select that chunk and worker1. Stop worker. This affects the entire local Compose worker.
+3. Use Refresh placement to observe one live holder, then two live holders while worker1 is offline. The log timestamps each observation. The replacement can be any eligible worker.
+4. For a clean rejoin, start worker1, refresh until placement settles, then Download & verify. Two intact copies should remain. The controller chooses which excess copy to trim by load.
+5. To test a returning healthy copy after corruption, repeat steps 1–3 on a fresh sample. Select each of the two live holders of the same chunk and click Flip one bit once per holder. Keep worker1 offline. In another tab run Test bench → Integrity scrub. Check that the download fails. Start worker1 with its original volume, refresh placement, and verify the download and hash after recovery. Background repair can race manual actions; use the scrub and observed physical hashes to interpret the result.
+6. Record observations in My manual cases, restart any worker you stopped, and delete the sample. If you accidentally close the details, use Find by ID to reopen it. From the repository root, docker compose start worker1 also restores worker1.

@@ -6,15 +6,6 @@ For an interface-only walkthrough, use the [seven manual checks and expected scr
 
 ## Run the service suite
 
-### From the local frontend
-
-1. Start Docker Desktop. From the repository root, create the Python environment and install the requirements using the first two commands below.
-2. In that PowerShell window, set `$env:STORE_TEST_PYTHON = "$env:TEMP\store-test-env\Scripts\python.exe"` and start `node frontend/dev.mjs`. Restart the frontend process if it was already running.
-3. Open [Test bench](http://127.0.0.1:5173/#testing). Under **Storage verification suite**, select a case from **TC-01** through **TC-70**, or **All 70 cases**, and click **Run tests**.
-4. Read the live pytest output. **Passed** means every selected case passed. **Incomplete** means pytest finished successfully but the pass count fell short, for example due to a skipped case. **Failed** includes assertion failures and environment errors. Inspect the final log lines for the cause.
-
-You can reload the page and reconnect while the Node process is running. Each launch tests a fresh temporary cluster built from this checkout, including when the console is connected to a different controller. Run a single case to demonstrate a specific requirement, or run all 70 together to share cluster setup. The static Vercel deployment has no local Docker runner.
-
 ### From PowerShell
 
 Open Docker Desktop, then run these PowerShell commands from the repository root.

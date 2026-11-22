@@ -83,6 +83,8 @@ td.numeric { white-space: nowrap; }
 .file-tile { display: inline-grid; place-items: center; flex: none; height: 33px; width: 33px; border-radius: 7px; background: #edf2e9; color: #537050; }
 .file-tile svg { width: 16px; height: 16px; }
 .file-info { min-width: 0; overflow-wrap: anywhere; }
+.flip-location { margin-top: .5rem; padding-left: .6rem; border-left: 2px solid #cc862b; font-size: .8rem; white-space: normal; }
+.flip-location .mono { margin-top: .2rem; color: var(--muted); }
 .file-info small { display: block; margin-top: 3px; color: var(--muted); font-size: .76rem; font-weight: 450; }
 .table-footer { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 13px 16px 13px 20px; color: var(--muted); font-size: .82rem; }
 .pagination, .inline-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; }
@@ -236,15 +238,6 @@ h1 { font: normal clamp(2.8rem, 5.2vw, 5rem)/.98 Georgia, serif; letter-spacing:
   .distribution { animation: panel-enter .25s ease-out; }
   @keyframes panel-enter { from { opacity: .4; transform: translateY(4px); } }
 }
-.suite-panel { margin-bottom: 1rem; min-width: 0; }
-#suite-log { max-height: 20rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
-.case-scroll { max-height: 23rem; overflow: auto; }
-.case-scroll table { min-width: 40rem; }
-.case-scroll td { white-space: normal; vertical-align: top; }
-.case-scroll th { position: sticky; top: 0; background: #f6f5ee; }
-.case-scroll td[data-result] { font-size: .8rem; font-weight: 650; }
-.case-scroll td[data-result="PASSED"] { color: #256140; }
-.case-scroll td[data-result="FAILED"], .case-scroll td[data-result="ERROR"] { color: #a13224; }
-.suite-panel details, #text-fixture { margin-top: .75rem; }
-#damage-output { white-space: pre-wrap; overflow-wrap: anywhere; }
-#suite-case, #manual-select { max-width: 100%; }
+#text-fixture, #manual-worker .stack { margin-top: .75rem; }
+#manual-events { white-space: pre-wrap; overflow-wrap: anywhere; }
+#manual-select { max-width: 100%; }

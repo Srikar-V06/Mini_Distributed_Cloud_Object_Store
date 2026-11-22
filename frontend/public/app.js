@@ -142,9 +142,40 @@ function placeholderRow(body, columns, message) {
   body.replaceChildren(node('tr', '', messageCell));
 }
 
+const corrupting = new Set();
+const lastFlips = new Map();
+function recordFlip(id, result) {
+  const entry = { worker: result.worker, chunkId: result.chunkId, chunkIndex: result.chunkIndex };
+  lastFlips.set(id, entry);
+  try { sessionStorage.setItem('last-flip:' + id, JSON.stringify(entry)); } catch {}
+}
+function lastFlip(id) {
+  if (lastFlips.has(id)) return lastFlips.get(id);
+  try { return JSON.parse(sessionStorage.getItem('last-flip:' + id)); } catch { return null; }
+}
+async function corruptObject(item) {
+  if (corrupting.has(item.object_id) || !window.confirm('Flip one bit in one stored replica of “' + item.name + '”?')) return;
+  corrupting.add(item.object_id);
+  renderObjects();
+  try {
+    const query = new URLSearchParams({ action: 'corrupt', object: item.object_id });
+    const result = await getJson('/local/manual?' + query, { method: 'POST', headers: { 'X-Console-Manual': '1' } });
+    recordFlip(item.object_id, result);
+    showMessage('notice', item.name + ' · Flipped one bit on ' + result.worker + ' in chunk ' + result.chunkIndex + '.');
+  } catch (error) {
+    showMessage('notice', error.message, true);
+  } finally {
+    corrupting.delete(item.object_id);
+    renderObjects();
+  }
+}
+
 function renderObjects() {
   const { objects, workers, replication } = data;
   const registry = workers?.workers || [];
+  const distributionNote = $('distribution-note');
+  distributionNote.hidden = !(objects?.total === 0 && registry.some(worker => worker.chunk_count > 0));
+  distributionNote.textContent = 'The catalog is empty. Offline workers retain their last count. Check fresh heartbeats after rejoin and cleanup.';
   const peak = Math.max(1, ...registry.map(worker => worker.chunk_count));
   const lanes = registry.map(worker => {
     const meter = node('meter');
@@ -153,7 +184,8 @@ function renderObjects() {
     meter.value = worker.chunk_count;
     meter.setAttribute('aria-label', worker.worker_id + ' replica count');
     return node('div', 'distribution-lane', node('strong', '', worker.worker_id),
-      meter, node('span', '', worker.chunk_count + ' replicas · ' + bytes(worker.bytes_used)));
+      meter, node('span', '', worker.chunk_count + ' replicas · ' + bytes(worker.bytes_used)),
+      node('span', '', worker.status + ' · ' + (worker.seconds_since_heartbeat == null ? 'heartbeat age unknown' : 'heartbeat ' + worker.seconds_since_heartbeat + ' s ago')));
   });
   $('distribution-plot').replaceChildren(...(lanes.length ? lanes :
     [node('p', '', failures.workers || (workers ? 'No workers registered.' : 'Reading worker registry…'))]));
@@ -172,8 +204,19 @@ function renderObjects() {
     const inspect = button('', open, 'button icon-button');
     inspect.append(icon('chevron'));
     inspect.setAttribute('aria-label', 'Inspect ' + item.name);
-    return node('tr', '', cell(name), cell(bytes(item.size), 'numeric'), cell(item.num_chunks, 'numeric'),
-      cell(dateLabel(item.created_at, shortDate), 'numeric'), cell(inspect));
+    const actions = node('div', 'inline-controls');
+    if (['localhost', '127.0.0.1'].includes(location.hostname) && item.size > 0) {
+      const corrupt = button('Corrupt', () => corruptObject(item));
+      corrupt.disabled = corrupting.has(item.object_id);
+      actions.append(corrupt);
+    }
+    actions.append(inspect);
+    const fileCell = cell(name);
+    const flip = lastFlip(item.object_id);
+    if (flip) fileCell.append(node('div', 'flip-location', node('strong', '', 'Last bit flip · ' + flip.worker + ' · Chunk ' + flip.chunkIndex),
+      node('div', 'mono', 'Chunk ID: ' + flip.chunkId)));
+    return node('tr', '', fileCell, cell(bytes(item.size), 'numeric'), cell(item.num_chunks, 'numeric'),
+      cell(dateLabel(item.created_at, shortDate), 'numeric'), cell(actions));
   }));
   const empty = $('object-empty');
   empty.hidden = Boolean(list.length);
@@ -376,6 +419,8 @@ async function submitUpload(event) {
 
 function renderMetadata(metadata) {
   const { system, custom, chunks } = metadata;
+  $('manual-worker').hidden = custom?.manual_drill !== true || !['localhost', '127.0.0.1'].includes(location.hostname);
+  $('manual-chunk').replaceChildren(...chunks.map(chunk => new Option('Chunk ' + chunk.index, chunk.chunk_id)));
   selectedObject = system;
   $('detail-title').textContent = system.name;
   $('custom-fields').textContent = JSON.stringify(custom, null, 2);
@@ -396,6 +441,16 @@ function renderMetadata(metadata) {
 
 function renderChunks(chunks, target, note) {
   $('chunk-note').textContent = note || (target ? 'Target: ' + target + ' replicas per chunk.' : '');
+  if (target && $('manual-worker').open) {
+    const chunk = chunks.find(c => c.chunk_id === $('manual-chunk').value);
+    if (chunk) {
+      const holders = chunk.replicas.map(r => r.worker_id + ' ' + r.state + '/' + r.worker_status);
+      const log = $('manual-events');
+      log.hidden = false;
+      log.textContent += new Date().toLocaleTimeString() + '  Chunk ' + chunk.index + ': ' +
+        chunk.effective_replicas + '/' + target + ' effective (' + holders.join(', ') + ')\n';
+    }
+  }
   const body = $('chunk-rows');
   if (!chunks.length) {
     placeholderRow(body, 3, 'This object has no chunks.');
@@ -435,6 +490,9 @@ async function openObject(id) {
   $('detail-title').textContent = 'Object details';
   $('detail-id').textContent = id;
   $('detail-content').hidden = true;
+  $('manual-worker').open = false;
+  $('manual-events').textContent = '';
+  $('manual-events').hidden = true;
   $('patch-form').reset();
   showMessage('detail-result', 'Loading object…');
   if (!dialog.open) dialog.showModal();
@@ -563,6 +621,7 @@ $('fixture-open').addEventListener('click', () => {
     content.fill(65 + start / (1024 * 1024), start, start + 1024 * 1024);
   }
   openUpload(new File([content], 'test-' + size + '-bytes.bin', { type: 'application/octet-stream' }));
+  $('upload-metadata').value = '{"manual_drill":true}';
 });
 
 $('text-fixture').addEventListener('submit', event => {
@@ -586,6 +645,25 @@ $('patch-form').addEventListener('submit', (event) => {
 });
 
 $('chunks-refresh').addEventListener('click', () => withDetail(() => loadPlacement(selectedId, ++detailVersion)));
+for (const control of document.querySelectorAll('[data-worker-action]')) {
+  control.addEventListener('click', () => withDetail(async object => {
+    const action = control.dataset.workerAction;
+    const worker = $('manual-worker-id').value;
+    const chunk = $('manual-chunk').value;
+    if (action === 'flip' && !chunk) throw new Error('Generate a nonempty sample first.');
+    const question = action === 'flip' ? 'Change one byte of ' + chunk + ' on ' + worker + '?' :
+      control.textContent + ' ' + worker + ' on the local cluster?';
+    if (!window.confirm(question)) return;
+    const time = new Date().toLocaleTimeString();
+    const query = new URLSearchParams({ action, worker, chunk, object: object.object_id });
+    const result = await getJson('/local/manual?' + query, { method: 'POST', headers: { 'X-Console-Manual': '1' } });
+    const log = $('manual-events');
+    log.hidden = false;
+    log.textContent += time + '  ' + result.message + '\n';
+    if (action === 'flip') { recordFlip(object.object_id, result); renderObjects(); }
+    await loadPlacement(selectedId, ++detailVersion);
+  }));
+}
 $('download').addEventListener('click', () => withDetail(downloadVerified));
 $('delete').addEventListener('click', () => withDetail(async (object) => {
   if (!window.confirm('Delete "' + object.name + '" from the object store?')) return;
@@ -641,7 +719,8 @@ window.addEventListener('hashchange', () => {
   window.scrollTo(0, 0);
 });
 setInterval(() => {
-  if (data.page === 'cluster' && $('live').checked && !document.hidden && !refreshing) refresh({ silent: true });
+  const poll = data.page === 'objects' || (data.page === 'cluster' && $('live').checked);
+  if (poll && !document.hidden && !refreshing) refresh({ silent: true });
 }, 5000);
 renderObjects();
 showPage();

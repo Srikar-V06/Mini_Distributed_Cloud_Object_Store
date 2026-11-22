@@ -38,7 +38,7 @@
       <div id="notice" role="status" hidden></div>
       <section id="objects-page" class="page">
         <section class="distribution" aria-labelledby="distribution-title">
-          <div><h2 id="distribution-title">Storage distribution</h2><p>Replicas reported at each worker’s last heartbeat</p></div>
+          <div><h2 id="distribution-title">Storage distribution</h2><p>Physical replicas at each worker’s last heartbeat.</p><p id="distribution-note" hidden></p></div>
           <div id="distribution-plot"></div>
         </section>
         <div class="metrics" id="metrics"></div>
@@ -82,47 +82,10 @@
         </section>
       </section>
       <section id="testing-page" class="page" hidden>
-        <section class="card test-card suite-panel">
-          <h2>Storage verification suite</h2>
-          <p>Run a numbered case or all 70 on a temporary Docker cluster. Each run includes cluster setup and cleanup.</p>
-          <form id="suite-form" class="inline-controls">
-            <label for="suite-case">Test case</label>
-            <select id="suite-case"><option value="all">All 70 cases</option></select>
-            <button class="button primary" id="suite-start" disabled>Run tests</button>
-          </form>
-          <p id="suite-state" role="status">Checking local test runner…</p>
-          <p id="suite-count" hidden></p>
-          <details open><summary>Replica corruption drill</summary>
-            <p>Change stored chunk data on a temporary Docker cluster, then verify the download and inspect the worker checksums.</p>
-            <div class="inline-controls"><label for="damage-case">Damage</label>
-              <select id="damage-case"><option value="TC-57">Flip one bit in one replica</option><option value="TC-59">Truncate one replica</option><option value="TC-61">Flip one bit in both replicas</option></select>
-              <button class="button" id="damage-start" type="button" disabled>Corrupt and verify</button>
-            </div>
-            <pre id="damage-output" hidden></pre>
-          </details>
-          <details id="case-catalog" open><summary>Case descriptions and results</summary>
-            <div class="table-wrap case-scroll" tabindex="0" aria-label="Case catalog"><table><thead><tr><th>Case</th><th>What it checks</th><th>Expected output</th><th>Latest run</th></tr></thead><tbody id="case-rows"></tbody></table></div>
-            <p class="muted">Python test <code id="suite-node">tests/test_store.py</code></p>
-          </details>
-          <details><summary>Full runner output</summary><pre id="suite-log" tabindex="0" aria-label="Test output" hidden></pre></details>
-        </section>
         <div class="test-grid">
           <section class="card test-card">
-            <h2>My manual cases</h2>
-            <p>Save a scenario, try its steps in the console, then record what you observed. Cases stay in this browser.</p>
-            <label>Saved case<select id="manual-select"><option value="">New case</option></select></label>
-            <form id="manual-form" class="stack">
-              <label>Case name<input id="manual-name" required maxlength="120"></label>
-              <label>Steps<textarea id="manual-steps" required rows="2"></textarea></label>
-              <label>Expected output<textarea id="manual-expected" required rows="2"></textarea></label>
-              <label>Observed output<textarea id="manual-observed" rows="2"></textarea></label>
-              <label>Verdict<select id="manual-verdict"><option>Not run</option><option>Passed</option><option>Failed</option></select></label>
-              <button class="button" type="submit">Save manual case</button>
-            </form><p id="manual-status" role="status"></p>
-          </section>
-          <section class="card test-card">
             <span class="tile"><i data-icon="file"></i></span><h2>Generate a test object</h2>
-            <p>Try an empty file, an exact chunk boundary, or a file that spans multiple workers.</p>
+            <p>Upload a sample, then open its Manual worker controls to test placement and recovery.</p>
             <div class="inline-controls"><label for="fixture">Sample size</label><select id="fixture"><option value="0">0 bytes</option><option value="1048576">1 MiB</option><option value="1048577">1 MiB + 1 byte</option><option value="5767168">5.5 MiB</option></select><button class="button primary" id="fixture-open" type="button">Prepare upload</button></div>
             <details><summary>Create your own text file</summary>
               <form class="stack" id="text-fixture"><label>Filename<input id="text-name" value="sample.txt" required maxlength="150"></label>
@@ -154,13 +117,17 @@
             </form><pre id="probe-result" hidden></pre>
           </section>
         </div>
-        <details class="card test-runbook">
-          <summary>Worker failure drill</summary>
+        <details class="card test-runbook"><summary>My manual cases</summary>
           <div class="stack">
-            <p>For a worker failure drill, upload a multi-chunk sample and open the Cluster page. Stop a worker holding a replica of the sample, watch its heartbeat and the replication report, then download and verify the object while the remaining copies are available.</p>
-            <pre>docker compose stop worker2
-# Watch the Cluster page and verify the sample download.
-docker compose start worker2</pre>
+            <label>Saved case<select id="manual-select"><option value="">New case</option></select></label>
+            <form id="manual-form" class="stack">
+              <label>Case name<input id="manual-name" required maxlength="120"></label>
+              <label>Steps<textarea id="manual-steps" required rows="2"></textarea></label>
+              <label>Expected output<textarea id="manual-expected" required rows="2"></textarea></label>
+              <label>Observed output<textarea id="manual-observed" rows="2"></textarea></label>
+              <label>Verdict<select id="manual-verdict"><option>Not run</option><option>Passed</option><option>Failed</option></select></label>
+              <button class="button" type="submit">Save manual case</button>
+            </form><p id="manual-status" role="status"></p>
           </div>
         </details>
       </section>
@@ -196,6 +163,16 @@ docker compose start worker2</pre>
           <p class="muted" id="chunk-note"></p>
           <div class="table-wrap scroll-table"><table><thead><tr><th>Chunk</th><th>Size</th><th>Replicas</th></tr></thead><tbody id="chunk-rows"></tbody></table></div>
         </section>
+        <details id="manual-worker" hidden><summary>Manual worker controls</summary>
+          <div class="stack">
+            <p>Worker stops affect the local cluster. A bit flip changes one stored copy of this sample. Refresh placement after each action.</p>
+            <div class="inline-controls"><label>Worker<select id="manual-worker-id"><option>worker1</option><option>worker2</option><option>worker3</option><option>worker4</option></select></label>
+              <button class="button" data-worker-action="stop">Stop worker</button><button class="button" data-worker-action="start">Start worker</button></div>
+            <div class="inline-controls"><label>Chunk<select id="manual-chunk"></select></label>
+              <button class="button" data-worker-action="flip">Flip one bit</button></div>
+            <pre id="manual-events" hidden></pre>
+          </div>
+        </details>
         <div class="dialog-actions split"><button class="button danger" id="delete" type="button">Delete object</button><button class="button primary" id="download" type="button"><i data-icon="download"></i> Download &amp; verify</button></div>
       </div>
     </div>

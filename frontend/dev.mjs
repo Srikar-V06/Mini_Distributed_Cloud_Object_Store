@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { createServer, request as httpRequest } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import { controllerOrigin, controllerRoutes, securityHeaders } from './gateway.mjs';
-import { handleSuite } from './suite.mjs';
+import { manualAction } from './manual-actions.mjs';
 
 const port = Number(process.env.FRONTEND_PORT || 5173);
 if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('FRONTEND_PORT must be a valid port.');
@@ -60,7 +60,19 @@ const server = createServer(async (req, res) => {
     return;
   }
   const url = new URL(req.url, base);
-  if (url.pathname === '/local/suite') return handleSuite(req, res, url, base);
+  if (url.pathname === '/local/manual') {
+    if (req.method !== 'POST' || req.headers.origin !== base || req.headers['x-console-manual'] !== '1') {
+      return sendError(res, 403, 'origin_not_allowed', 'Use the manual controls in the local console.');
+    }
+    try {
+      const result = await manualAction(origin, url.searchParams);
+      res.writeHead(200, { ...securityHeaders, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify(result));
+    } catch (error) {
+      sendError(res, 400, 'manual_action_failed', error.message);
+    }
+    return;
+  }
   const file = staticFiles.get(url.pathname);
   if (file && ['GET', 'HEAD'].includes(req.method)) {
     try {
