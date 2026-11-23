@@ -19,6 +19,7 @@ const icons = {
 const $ = (id) => document.getElementById(id);
 const objectApi = '/api/v1/objects';
 const adminApi = '/api/v1/admin';
+const localConsole = ['localhost', '127.0.0.1'].includes(location.hostname);
 const pages = {
   objects: ['Objects', 'Browse files, edit metadata, and inspect how objects are stored.'],
   cluster: ['Cluster', 'Monitor worker heartbeats, replica health, and recovery.'],
@@ -79,7 +80,8 @@ async function request(path, options = {}) {
   let response;
   try {
     response = await fetch(path, { cache: 'no-store', ...options });
-  } catch {
+  } catch (error) {
+    if (error.name === 'TimeoutError') throw new Error('The request timed out.');
     throw new Error('Could not reach the controller. Check the frontend proxy and Docker services.');
   }
   if (!response.ok) {
@@ -144,6 +146,11 @@ function placeholderRow(body, columns, message) {
 
 const corrupting = new Set();
 const lastFlips = new Map();
+function requestManualAction(object, action, target = {}) {
+  const query = new URLSearchParams({ object, action, ...target });
+  return getJson('/local/manual?' + query, { method: 'POST', headers: { 'X-Console-Manual': '1' } });
+}
+
 function recordFlip(id, result) {
   const entry = { worker: result.worker, chunkId: result.chunkId, chunkIndex: result.chunkIndex };
   lastFlips.set(id, entry);
@@ -158,8 +165,7 @@ async function corruptObject(item) {
   corrupting.add(item.object_id);
   renderObjects();
   try {
-    const query = new URLSearchParams({ action: 'corrupt', object: item.object_id });
-    const result = await getJson('/local/manual?' + query, { method: 'POST', headers: { 'X-Console-Manual': '1' } });
+    const result = await requestManualAction(item.object_id, 'corrupt');
     recordFlip(item.object_id, result);
     showMessage('notice', item.name + ' · Flipped one bit on ' + result.worker + ' in chunk ' + result.chunkIndex + '.');
   } catch (error) {
@@ -205,7 +211,7 @@ function renderObjects() {
     inspect.append(icon('chevron'));
     inspect.setAttribute('aria-label', 'Inspect ' + item.name);
     const actions = node('div', 'inline-controls');
-    if (['localhost', '127.0.0.1'].includes(location.hostname) && item.size > 0) {
+    if (localConsole && item.size > 0) {
       const corrupt = button('Corrupt', () => corruptObject(item));
       corrupt.disabled = corrupting.has(item.object_id);
       actions.append(corrupt);
@@ -275,6 +281,19 @@ function setConnection(status) {
   $('connection').replaceChildren(node('span', 'status-dot'), label);
 }
 
+async function checkController() {
+  async function attempt() {
+    const health = await getJson('/health', { signal: AbortSignal.timeout(4000) });
+    if (health?.status !== 'ok') throw new Error('The controller returned an unexpected health status.');
+  }
+  try {
+    await attempt();
+  } catch {
+    await new Promise(resolve => setTimeout(resolve, 500));
+    await attempt();
+  }
+}
+
 async function refresh({ silent = false } = {}) {
   const version = ++refreshVersion;
   refreshing = true;
@@ -282,7 +301,6 @@ async function refresh({ silent = false } = {}) {
   const offset = data.offset;
   const query = new URLSearchParams({ limit, offset });
   const entries = {
-    health: '/health',
     objects: objectApi + '?' + query,
     workers: adminApi + '/workers',
     replication: adminApi + '/replication',
@@ -292,8 +310,10 @@ async function refresh({ silent = false } = {}) {
     $('previous').disabled = true;
     $('next').disabled = true;
   }
-  const results = await Promise.allSettled(Object.values(entries).map((path) =>
-    getJson(path, { signal: AbortSignal.timeout(15000) })));
+  const [health, ...results] = await Promise.allSettled([
+    checkController(),
+    ...Object.values(entries).map((path) => getJson(path, { signal: AbortSignal.timeout(15000) })),
+  ]);
   if (version !== refreshVersion) return;
   refreshing = false;
 
@@ -302,12 +322,9 @@ async function refresh({ silent = false } = {}) {
     data[key] = result.status === 'fulfilled' ? result.value : null;
     failures[key] = result.status === 'rejected' ? result.reason.message : '';
   });
-  setConnection(data.health?.status === 'ok' ? 'online' : 'offline');
-  if (data.health?.status !== 'ok') {
-    showMessage('notice', 'Controller unavailable. For local testing, start Docker Compose and open the console through its local server. On Vercel, check the controller origin and deployment access.', true);
-  } else if ($('notice').classList.contains('error')) {
-    showMessage('notice', '');
-  }
+  const online = health.status === 'fulfilled';
+  setConnection(online ? 'online' : 'offline');
+  showMessage('connection-notice', online ? '' : 'Controller unavailable. The health check failed twice. ' + health.reason.message, true);
 
   if (data.objects && offset > 0 && offset >= data.objects.total) {
     data.offset = Math.max(0, Math.floor((data.objects.total - 1) / limit) * limit);
@@ -465,10 +482,23 @@ function renderChunks(chunks, target, note) {
         element.textContent = (replica.worker_id || replica.worker) + ' · ' + replica.state +
           (replica.worker_status ? ' · ' + replica.worker_status : '');
         if (replica.verified_at) element.title = 'Last verified ' + dateLabel(replica.verified_at);
-        return element;
+        if (!localConsole || replica.worker_status !== 'alive' || replica.state !== 'ok') return element;
+        const flip = button('Flip one bit', () => withDetail(object => flipReplica(object, chunk, replica)), 'button small danger');
+        flip.setAttribute('aria-label', 'Flip one bit in chunk ' + chunk.index + ' on ' + replica.worker_id);
+        return node('div', 'replica-action', element, flip);
       })));
     return node('tr', '', cell(label), cell(bytes(chunk.size), 'numeric'), cell(locations));
   }));
+}
+
+async function flipReplica(object, chunk, replica) {
+  const target = 'chunk ' + chunk.index + ' on ' + replica.worker_id;
+  if (!window.confirm('Flip one bit in ' + target + '?')) return;
+  const result = await requestManualAction(object.object_id, 'flip', { worker: replica.worker_id, chunk: chunk.chunk_id });
+  recordFlip(object.object_id, result);
+  renderObjects();
+  showMessage('detail-result', 'Flipped one bit in chunk ' + result.chunkIndex + ' on ' + result.worker + '.');
+  await loadPlacement(object.object_id, ++detailVersion);
 }
 
 async function loadPlacement(id, version, fallback) {
@@ -655,8 +685,7 @@ for (const control of document.querySelectorAll('[data-worker-action]')) {
       control.textContent + ' ' + worker + ' on the local cluster?';
     if (!window.confirm(question)) return;
     const time = new Date().toLocaleTimeString();
-    const query = new URLSearchParams({ action, worker, chunk, object: object.object_id });
-    const result = await getJson('/local/manual?' + query, { method: 'POST', headers: { 'X-Console-Manual': '1' } });
+    const result = await requestManualAction(object.object_id, action, { worker, chunk });
     const log = $('manual-events');
     log.hidden = false;
     log.textContent += time + '  ' + result.message + '\n';

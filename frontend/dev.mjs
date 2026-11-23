@@ -7,6 +7,8 @@ import { manualAction } from './manual-actions.mjs';
 const port = Number(process.env.FRONTEND_PORT || 5173);
 if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('FRONTEND_PORT must be a valid port.');
 const origin = controllerOrigin(process.env.CONTROLLER_ORIGIN || 'http://127.0.0.1:8000');
+// The controller can close an idle connection as the next browser poll starts.
+const localController = ['localhost', '127.0.0.1', '[::1]'].includes(origin.hostname);
 const staticFiles = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
   ['/styles.css', ['styles.css', 'text/css; charset=utf-8']],
@@ -16,6 +18,7 @@ const staticFiles = new Map([
 const proxyRoutes = controllerRoutes.map(([path, methods]) =>
   [new RegExp('^' + path.replace(':id', '') + '$'), methods]);
 const allowedHosts = new Set(['localhost:' + port, '127.0.0.1:' + port]);
+const traceHealth = process.env.STORE_TRACE_HEALTH === '1';
 
 function sendError(res, status, error, message) {
   res.writeHead(status, { ...securityHeaders, 'Cache-Control': 'no-store', 'Content-Type': 'application/json' });
@@ -23,12 +26,17 @@ function sendError(res, status, error, message) {
 }
 
 function proxy(req, res, url) {
+  const started = performance.now();
+  const elapsed = () => Math.round(performance.now() - started) + 'ms';
+  const isHealth = url.pathname === '/health';
   const upstreamRequest = origin.protocol === 'https:' ? httpsRequest : httpRequest;
   const headers = { 'Accept-Encoding': 'identity' };
   for (const name of ['content-type', 'content-length', 'x-request-id']) {
     if (req.headers[name] !== undefined) headers[name] = req.headers[name];
   }
-  const upstream = upstreamRequest(origin, { method: req.method, path: url.pathname + url.search, headers },
+  const upstream = upstreamRequest(origin, {
+    method: req.method, path: url.pathname + url.search, headers, agent: localController ? false : undefined,
+  },
     (response) => {
       const outgoing = { ...securityHeaders, 'Cache-Control': 'no-store' };
       for (const name of ['content-type', 'content-length', 'content-disposition', 'content-encoding',
@@ -41,11 +49,25 @@ function proxy(req, res, url) {
     });
   upstream.setTimeout(10 * 60 * 1000, () => upstream.destroy(new Error('Controller request timed out.')));
   upstream.on('error', (error) => {
+    if (!res.destroyed) {
+      const reason = error.code || error.message;
+      console.warn(new Date().toISOString(), req.method, url.pathname, 'upstream error', reason,
+        upstream.reusedSocket ? 'reused socket' : 'new socket', elapsed());
+      if (!res.headersSent) {
+        sendError(res, 502, 'controller_unreachable', 'Connection from the frontend to ' + origin.origin + ' failed (' + reason + ').');
+        return;
+      }
+    }
     if (res.headersSent) res.destroy(error);
-    else if (!res.destroyed) sendError(res, 502, 'controller_unreachable', 'Could not reach ' + origin.origin + '. Check that the controller is running.');
   });
   req.on('error', (error) => upstream.destroy(error));
-  res.on('close', () => { if (!res.writableFinished) upstream.destroy(); });
+  res.on('close', () => {
+    if (traceHealth && isHealth) {
+      console.log(new Date().toISOString(), '/health', res.writableFinished ? res.statusCode : 'client disconnected',
+        upstream.reusedSocket ? 'reused socket' : 'new socket', elapsed());
+    }
+    if (!res.writableFinished) upstream.destroy();
+  });
   req.pipe(upstream);
 }
 

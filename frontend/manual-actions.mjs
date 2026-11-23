@@ -15,7 +15,7 @@ export async function manualAction(origin, params) {
     throw new Error('Worker controls require the local Compose controller.');
   }
   if ((action !== 'corrupt' && !/^worker[1-4]$/.test(worker)) || !['start', 'stop', 'flip', 'corrupt'].includes(action) || !/^[a-f0-9-]{36}$/.test(id || '')) {
-    throw new Error('Select a demo object, worker and action.');
+    throw new Error('Select an object, worker and action.');
   }
   const { stdout } = await compose('port', 'controller', '8000');
   if (!stdout.trim().endsWith(':' + (origin.port || '80'))) throw new Error('The local Compose port differs from the console controller.');
@@ -24,11 +24,9 @@ export async function manualAction(origin, params) {
     if (!response.ok) throw new Error('Could not inspect the selected object (HTTP ' + response.status + ').');
     return response.json();
   }
-  if (action !== 'corrupt') {
+  if (action === 'start' || action === 'stop') {
     const metadata = await inspect('/api/v1/objects/' + id + '/metadata');
     if (metadata.custom?.manual_drill !== true) throw new Error('Use a sample marked for manual testing.');
-  }
-  if (action === 'start' || action === 'stop') {
     await compose(action, worker);
     return { message: worker + (action === 'stop' ? ' stopped.' : ' started.') };
   }

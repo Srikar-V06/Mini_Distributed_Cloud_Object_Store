@@ -144,9 +144,10 @@ dt { color: var(--muted); font-size: .79rem; margin-bottom: 4px; }
 dd { margin: 0; font-size: .88rem; overflow-wrap: anywhere; }
 #patch-form, #chunk-note { margin: 10px 0; }
 .replicas { display: flex; flex-wrap: wrap; gap: 5px; margin: 5px 0; }
+.replica-action { display: inline-flex; align-items: center; gap: 6px; }
 .form-result, #notice { padding: 10px 13px; border: 1px solid #dcead5; border-radius: 8px; color: #355730; background: #eef8e9; overflow-wrap: anywhere; font-size: .9rem; }
 .form-result.error, #notice.error { border-color: #f0d6ce; color: #8d382c; background: #fff1ed; }
-#notice { margin-bottom: 16px; }
+#notice, #connection-notice { margin-bottom: 16px; }
 progress { width: 100%; accent-color: #518142; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
